@@ -77,7 +77,7 @@ client.on("interactionCreate", async interaction => {
   if (!interaction.isChatInputCommand()) return;
   const name = interaction.commandName;
 
-  if (["start", "stop", "restart", "console"].includes(name) && !isAdmin(interaction)) {
+  if (["stop", "restart", "console"].includes(name) && !isAdmin(interaction)) {
     return interaction.reply({ content: "ليس لديك صلاحية استخدام هذا الأمر.", ephemeral: true });
   }
 
