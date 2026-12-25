@@ -1,0 +1,106 @@
+const {
+  Client,
+  GatewayIntentBits,
+  REST,
+  Routes,
+  SlashCommandBuilder,
+  EmbedBuilder
+} = require("discord.js");
+const { status } = require("minecraft-server-util");
+
+const required = ["DISCORD_TOKEN", "CLIENT_ID", "MC_SERVER_HOST"];
+for (const key of required) {
+  if (!process.env[key]) {
+    console.error(`Missing required environment variable: ${key}`);
+    process.exit(1);
+  }
+}
+
+const TOKEN = process.env.DISCORD_TOKEN;
+const CLIENT_ID = process.env.CLIENT_ID;
+const GUILD_ID = process.env.GUILD_ID;
+const HOST = process.env.MC_SERVER_HOST;
+const PORT = Number(process.env.MC_SERVER_PORT || 25565);
+const ADMIN_USER_IDS = (process.env.ADMIN_USER_IDS || "")
+  .split(",").map(x => x.trim()).filter(Boolean);
+
+const commands = [
+  new SlashCommandBuilder().setName("status").setDescription("Show Minecraft server status"),
+  new SlashCommandBuilder().setName("players").setDescription("Show online players"),
+  new SlashCommandBuilder().setName("start").setDescription("Start the Minecraft server (admin only)"),
+  new SlashCommandBuilder().setName("stop").setDescription("Stop the Minecraft server (admin only)"),
+  new SlashCommandBuilder().setName("restart").setDescription("Restart the Minecraft server (admin only)"),
+  new SlashCommandBuilder().setName("console").setDescription("Server console is not configured yet (admin only)")
+].map(command => command.toJSON());
+
+const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+
+function isAdmin(interaction) {
+  return ADMIN_USER_IDS.includes(interaction.user.id);
+}
+
+async function getServerStatus() {
+  return status(HOST, PORT, { timeout: 6000 });
+}
+
+client.once("ready", async () => {
+  console.log(`Logged in as ${client.user.tag}`);
+  try {
+    const rest = new REST({ version: "10" }).setToken(TOKEN);
+    const route = GUILD_ID
+      ? Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID)
+      : Routes.applicationCommands(CLIENT_ID);
+    await rest.put(route, { body: commands });
+    console.log(GUILD_ID ? "Guild slash commands registered." : "Global slash commands registered.");
+  } catch (error) {
+    console.error("Could not register slash commands:", error);
+  }
+});
+
+client.on("interactionCreate", async interaction => {
+  if (!interaction.isChatInputCommand()) return;
+  const name = interaction.commandName;
+
+  if (["start", "stop", "restart", "console"].includes(name) && !isAdmin(interaction)) {
+    return interaction.reply({ content: "ليس لديك صلاحية استخدام هذا الأمر.", ephemeral: true });
+  }
+
+  if (["start", "stop", "restart", "console"].includes(name)) {
+    return interaction.reply({
+      content: "أوامر التحكم لم تُربط بعد بواجهة موثوقة من FreeMcServer. لم يتم إرسال أي طلب إلى الاستضافة.",
+      ephemeral: true
+    });
+  }
+
+  await interaction.deferReply();
+  try {
+    const result = await getServerStatus();
+    if (name === "status") {
+      const embed = new EmbedBuilder()
+        .setTitle("Infinity Craft")
+        .setColor(0x35b86b)
+        .addFields(
+          { name: "الحالة", value: "🟢 Online", inline: true },
+          { name: "اللاعبون", value: `${result.players.online}/${result.players.max}`, inline: true },
+          { name: "العنوان", value: `${HOST}:${PORT}` }
+        )
+        .setTimestamp();
+      return interaction.editReply({ embeds: [embed] });
+    }
+
+    if (name === "players") {
+      const sample = result.players.sample || [];
+      const names = sample.map(player => player.name).filter(Boolean);
+      const text = result.players.online === 0
+        ? "لا يوجد لاعبون متصلون حالياً."
+        : names.length
+          ? names.join("\n")
+          : "عدد اللاعبين متاح، لكن الاستضافة لا تعرض أسماءهم.";
+      return interaction.editReply(`**اللاعبون المتصلون: ${result.players.online}/${result.players.max}**\n${text}`);
+    }
+  } catch (error) {
+    return interaction.editReply("🔴 السيرفر غير متاح حالياً أو لم أستطع الوصول إليه. قد يكون متوقفاً أو أن العنوان/المنفذ غير صحيح.");
+  }
+});
+
+client.login(TOKEN);
