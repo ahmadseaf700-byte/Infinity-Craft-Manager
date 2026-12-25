@@ -50,7 +50,9 @@ healthServer.listen(Number(process.env.PORT || 3000), "0.0.0.0", () => {
 });
 
 function isAdmin(interaction) {
-  return ADMIN_USER_IDS.includes(interaction.user.id);
+  const isServerOwner = interaction.guild?.ownerId === interaction.user.id;
+  const hasAdministratorPermission = interaction.memberPermissions?.has("Administrator") ?? false;
+  return isServerOwner || hasAdministratorPermission || ADMIN_USER_IDS.includes(interaction.user.id);
 }
 
 async function getServerStatus() {
