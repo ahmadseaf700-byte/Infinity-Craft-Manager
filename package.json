@@ -1,0 +1,16 @@
+{
+  "name": "infinity-craft-manager",
+  "version": "1.0.0",
+  "description": "Discord bot for monitoring the Infinity Craft Minecraft server",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "discord.js": "^14.19.3",
+    "minecraft-server-util": "^5.4.4"
+  }
+}
