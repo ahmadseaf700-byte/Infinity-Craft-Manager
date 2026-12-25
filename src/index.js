@@ -28,7 +28,7 @@ const ADMIN_USER_IDS = (process.env.ADMIN_USER_IDS || "")
 const commands = [
   new SlashCommandBuilder().setName("status").setDescription("Show Minecraft server status"),
   new SlashCommandBuilder().setName("players").setDescription("Show online players"),
-  new SlashCommandBuilder().setName("start").setDescription("Start the Minecraft server (admin only)"),
+  new SlashCommandBuilder().setName("start").setDescription("Get the public link to start the Minecraft server"),
   new SlashCommandBuilder().setName("stop").setDescription("Stop the Minecraft server (admin only)"),
   new SlashCommandBuilder().setName("restart").setDescription("Restart the Minecraft server (admin only)"),
   new SlashCommandBuilder().setName("console").setDescription("Server console is not configured yet (admin only)")
@@ -81,9 +81,16 @@ client.on("interactionCreate", async interaction => {
     return interaction.reply({ content: "ليس لديك صلاحية استخدام هذا الأمر.", ephemeral: true });
   }
 
-  if (["start", "stop", "restart", "console"].includes(name)) {
+  if (name === "start") {
     return interaction.reply({
-      content: "أوامر التحكم لم تُربط بعد بواجهة موثوقة من FreeMcServer. لم يتم إرسال أي طلب إلى الاستضافة.",
+      content: "لتشغيل سيرفر Infinity Craft، افتح الصفحة العامة واضغط على زر Start Server:\nhttps://freemcserver.net/server/2245643",
+      ephemeral: true
+    });
+  }
+
+  if (["stop", "restart", "console"].includes(name)) {
+    return interaction.reply({
+      content: "تم التحقق من صلاحيتك، لكن التحكم المباشر بهذا الأمر غير متاح حالياً لأن FreeMcServer لم يوفّر واجهة API موثوقة للتشغيل والإيقاف. استخدم لوحة الاستضافة للتحكم بالسيرفر.",
       ephemeral: true
     });
   }
