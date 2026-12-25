@@ -7,6 +7,7 @@ const {
   EmbedBuilder
 } = require("discord.js");
 const { status } = require("minecraft-server-util");
+const http = require("node:http");
 
 const required = ["DISCORD_TOKEN", "CLIENT_ID", "MC_SERVER_HOST"];
 for (const key of required) {
@@ -34,6 +35,19 @@ const commands = [
 ].map(command => command.toJSON());
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+
+// Lightweight health endpoint for Render Web Services.
+const healthServer = http.createServer((req, res) => {
+  if (req.url === "/health") {
+    res.writeHead(200, { "content-type": "text/plain" });
+    return res.end("ok");
+  }
+  res.writeHead(200, { "content-type": "text/plain" });
+  res.end("Infinity Craft Manager is running.");
+});
+healthServer.listen(Number(process.env.PORT || 3000), "0.0.0.0", () => {
+  console.log("Health server is listening.");
+});
 
 function isAdmin(interaction) {
   return ADMIN_USER_IDS.includes(interaction.user.id);
