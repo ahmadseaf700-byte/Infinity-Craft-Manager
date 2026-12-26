@@ -36,7 +36,7 @@ const rawRapidApiHost = process.env.RAPIDAPI_HOST.trim();
 const RAPIDAPI_HOST = new URL(rawRapidApiHost.includes("://") ? rawRapidApiHost : `https://${rawRapidApiHost}`).host;
 const PUBLIC_SERVER_PAGE = `https://freemcserver.net/server/${FMCS_SERVER_ID}`;
 const PANEL_API_KEY = process.env.PANEL_API_KEY?.trim() || "";
-const PANEL_SERVER_IDENTIFIER = process.env.PANEL_SERVER_IDENTIFIER?.trim() || "";
+const PANEL_SERVER_IDENTIFIER = process.env.PANEL_SERVER_IDENTIFIER?.trim() || FMCS_SERVER_ID;
 const STATUS_CHANNEL_ID = "1586354378980458630";
 const STATUS_POLL_INTERVAL_MS = 30_000;
 
@@ -164,7 +164,7 @@ async function startPanelServer() {
     throw error;
   }
 
-  if (!/^[A-Za-z0-9_-]{8,64}$/.test(PANEL_SERVER_IDENTIFIER)) {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(PANEL_SERVER_IDENTIFIER)) {
     const error = new Error("PANEL_SERVER_IDENTIFIER_INVALID");
     error.code = "PANEL_SERVER_IDENTIFIER_INVALID";
     throw error;
