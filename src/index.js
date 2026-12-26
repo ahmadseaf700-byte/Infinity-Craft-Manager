@@ -9,12 +9,7 @@ const {
 const { status } = require("minecraft-server-util");
 const http = require("node:http");
 
-const required = [
-  "DISCORD_TOKEN",
-  "CLIENT_ID",
-  "MC_SERVER_HOST",
-  "FREEMCSERVER_API_KEY"
-];
+const required = ["DISCORD_TOKEN", "CLIENT_ID", "MC_SERVER_HOST", "FREEMCSERVER_API_KEY"];
 for (const key of required) {
   if (!process.env[key]) {
     console.error(`Missing required environment variable: ${key}`);
@@ -30,6 +25,7 @@ const PORT = Number(process.env.MC_SERVER_PORT || 25565);
 const PANEL_URL = "https://panel.freemcserver.net";
 const PANEL_SERVER_NUMBER = "2245643";
 const PANEL_API_KEY = process.env.FREEMCSERVER_API_KEY;
+const CONFIGURED_IDENTIFIER = process.env.FREEMCSERVER_SERVER_IDENTIFIER;
 
 const commands = [
   new SlashCommandBuilder().setName("status").setDescription("Show Minecraft server status"),
@@ -43,12 +39,8 @@ const commands = [
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
 const healthServer = http.createServer((req, res) => {
-  if (req.url === "/health") {
-    res.writeHead(200, { "content-type": "text/plain" });
-    return res.end("ok");
-  }
   res.writeHead(200, { "content-type": "text/plain" });
-  res.end("Infinity Craft Manager is running.");
+  res.end(req.url === "/health" ? "ok" : "Infinity Craft Manager is running.");
 });
 healthServer.listen(Number(process.env.PORT || 3000), "0.0.0.0", () => {
   console.log("Health server is listening.");
@@ -67,7 +59,6 @@ function isAdmin(interaction) {
       .toLowerCase();
     return allowedRoleNames.has(normalizedName);
   }) ?? false;
-
   return isServerOwner || hasAdministratorPermission || hasAllowedRole;
 }
 
@@ -80,27 +71,25 @@ async function panelRequest(path, options = {}) {
       Authorization: `Bearer ${PANEL_API_KEY}`,
       ...(options.headers || {})
     },
-    signal: AbortSignal.timeout(12000)
+    signal: AbortSignal.timeout(10000)
   });
 
   if (!response.ok) {
     const details = await response.text().catch(() => "");
-    const error = new Error(`Panel API returned HTTP ${response.status}`);
+    const error = new Error(`FreeMCServer API returned HTTP ${response.status}`);
     error.status = response.status;
-    error.details = details.slice(0, 500);
+    error.details = details.slice(0, 400);
     throw error;
   }
-
   if (response.status === 204) return null;
   return response.json();
 }
 
-let cachedServerIdentifier = null;
+let cachedServerIdentifier = CONFIGURED_IDENTIFIER || null;
 
 async function getPanelServerIdentifier() {
   if (cachedServerIdentifier) return cachedServerIdentifier;
 
-  // Find the server by its panel number or configured game port.
   const result = await panelRequest("/api/client?include=allocations");
   const servers = result?.data || [];
   const matchingServer = servers.find(item => {
@@ -115,15 +104,12 @@ async function getPanelServerIdentifier() {
 
   const selectedServer = matchingServer || (servers.length === 1 ? servers[0] : null);
   const identifier = selectedServer?.attributes?.identifier;
-
   if (!identifier) {
-    throw new Error(
-      "Could not identify the FreeMCServer server. Check that the API key has access to it, or set the server identifier."
-    );
+    throw new Error("Could not identify the server. Set FREEMCSERVER_SERVER_IDENTIFIER in Environment.");
   }
 
   cachedServerIdentifier = identifier;
-  console.log("FreeMCServer API connected; server identifier resolved.");
+  console.log("FreeMCServer server identifier resolved.");
   return identifier;
 }
 
@@ -157,7 +143,6 @@ client.on("interactionCreate", async interaction => {
   if (!interaction.isChatInputCommand()) return;
   const name = interaction.commandName;
 
-  // /start and /status are public; every other command is restricted.
   if (!["start", "status"].includes(name) && !isAdmin(interaction)) {
     return interaction.reply({
       content: "ليس لديك صلاحية استخدام هذا الأمر. هذه الأوامر متاحة لرتبتي Owner وAdmin فقط.",
@@ -165,36 +150,42 @@ client.on("interactionCreate", async interaction => {
     });
   }
 
+  // Acknowledge immediately so Discord does not show “The application did not respond”.
+  try {
+    await interaction.deferReply({ ephemeral: ["start", "stop", "restart", "console"].includes(name) });
+  } catch (error) {
+    console.error("Could not acknowledge Discord interaction:", error);
+    return;
+  }
+
   if (["start", "stop", "restart"].includes(name)) {
-    await interaction.deferReply({ ephemeral: true });
     try {
+      await interaction.editReply("⏳ جارٍ إرسال طلب التحكم إلى استضافة FreeMCServer...");
       await sendPowerAction(name);
       const messages = {
-        start: "🟢 تم إرسال طلب تشغيل سيرفر Infinity Craft بنجاح.",
-        stop: "🛑 تم إرسال طلب إيقاف السيرفر بنجاح.",
-        restart: "🔄 تم إرسال طلب إعادة تشغيل السيرفر بنجاح."
+        start: "🟢 أرسلت طلب تشغيل سيرفر Infinity Craft إلى الاستضافة. انتظر قليلاً ثم استخدم /status للتحقق من دخوله Online.",
+        stop: "🛑 أرسلت طلب إيقاف السيرفر إلى الاستضافة.",
+        restart: "🔄 أرسلت طلب إعادة تشغيل السيرفر إلى الاستضافة."
       };
       return interaction.editReply(messages[name]);
     } catch (error) {
       console.error(`Power action '${name}' failed:`, error.status || "", error.details || error.message);
-      let message = "تعذر تنفيذ الأمر عبر API. تأكد من صلاحية المفتاح وإمكانية الوصول للسيرفر.";
+      let message = "تعذر تنفيذ الطلب عبر API. راجع سجل Console لمعرفة تفاصيل الخطأ.";
       if (error.status === 401 || error.status === 403) {
-        message = "مفتاح API غير صالح أو لا يملك صلاحية التحكم بالسيرفر. أنشئ Client API Key بصلاحيات الطاقة (start/stop/restart).";
+        message = "مفتاح API غير صالح أو لا يملك صلاحيات التحكم بالطاقة. تحقق من صلاحيات Client API Key.";
       } else if (error.status === 404) {
-        message = "لم أتمكن من العثور على السيرفر في لوحة FreeMCServer باستخدام هذا المفتاح.";
+        message = "لم يتم العثور على السيرفر أو مسار API غير صحيح. تحقق من Server Identifier.";
+      } else if (/Could not identify/.test(error.message)) {
+        message = "لم أستطع تحديد السيرفر تلقائياً. نحتاج Server Identifier من لوحة الاستضافة.";
       }
       return interaction.editReply(`❌ ${message}`);
     }
   }
 
   if (name === "console") {
-    return interaction.reply({
-      content: "أمر الكونسول غير مفعّل حالياً.",
-      ephemeral: true
-    });
+    return interaction.editReply("أمر الكونسول غير مفعّل حالياً.");
   }
 
-  await interaction.deferReply();
   try {
     const result = await getServerStatus();
     if (name === "status") {
@@ -215,16 +206,13 @@ client.on("interactionCreate", async interaction => {
       const names = sample.map(player => player.name).filter(Boolean);
       const playerText = result.players.online === 0
         ? "لا يوجد لاعبون متصلون حالياً."
-        : names.length
-          ? names.join("\n")
-          : "عدد اللاعبين متاح، لكن الاستضافة لا تعرض أسماءهم.";
-      return interaction.editReply(
-        `**اللاعبون المتصلون: ${result.players.online}/${result.players.max}**\n${playerText}`
-      );
+        : names.length ? names.join("\n") : "عدد اللاعبين متاح، لكن الاستضافة لا تعرض أسماءهم.";
+      return interaction.editReply(`**اللاعبون المتصلون: ${result.players.online}/${result.players.max}**\n${playerText}`);
     }
   } catch (error) {
+    console.error(`Minecraft query '${name}' failed:`, error.message);
     return interaction.editReply(
-      "🔴 السيرفر غير متاح حالياً أو لم أستطع الوصول إليه. قد يكون متوقفاً أو أن العنوان/المنفذ غير صحيح."
+      "🔴 سيرفر Minecraft لا يستجيب حالياً. إذا كان مطفأً فهذا طبيعي؛ شغّله باستخدام /start ثم انتظر حتى يصبح Online."
     );
   }
 });
