@@ -25,14 +25,15 @@ for (const key of required) {
   }
 }
 
-const TOKEN = process.env.DISCORD_TOKEN;
-const CLIENT_ID = process.env.CLIENT_ID;
-const GUILD_ID = process.env.GUILD_ID;
-const FMCS_TOKEN = process.env.FMCS_TOKEN;
-const FMCS_USER_ID = process.env.FMCS_USER_ID;
-const FMCS_SERVER_ID = encodeURIComponent(process.env.FMCS_SERVER_ID);
-const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
-const RAPIDAPI_HOST = new URL(process.env.RAPIDAPI_HOST.includes("://") ? process.env.RAPIDAPI_HOST : `https://${process.env.RAPIDAPI_HOST}`).host;
+const TOKEN = process.env.DISCORD_TOKEN.trim();
+const CLIENT_ID = process.env.CLIENT_ID.trim();
+const GUILD_ID = process.env.GUILD_ID?.trim();
+const FMCS_TOKEN = process.env.FMCS_TOKEN.trim();
+const FMCS_USER_ID = process.env.FMCS_USER_ID.trim();
+const FMCS_SERVER_ID = encodeURIComponent(process.env.FMCS_SERVER_ID.trim());
+const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY.trim();
+const rawRapidApiHost = process.env.RAPIDAPI_HOST.trim();
+const RAPIDAPI_HOST = new URL(rawRapidApiHost.includes("://") ? rawRapidApiHost : `https://${rawRapidApiHost}`).host;
 const PUBLIC_SERVER_PAGE = `https://freemcserver.net/server/${FMCS_SERVER_ID}`;
 
 const commands = [
@@ -76,10 +77,10 @@ function isAdmin(interaction) {
 }
 
 async function fmcsRequest(path) {
-  const response = await fetch(`https://${RAPIDAPI_HOST}${path}`, {
+  const requestUrl = `https://${RAPIDAPI_HOST}${path}`;
+  const response = await fetch(requestUrl, {
     method: "GET",
     headers: {
-      Accept: "application/json",
       "X-RapidAPI-Key": RAPIDAPI_KEY,
       "X-RapidAPI-Host": RAPIDAPI_HOST,
       "X-FMCS-Token": FMCS_TOKEN,
@@ -97,6 +98,7 @@ async function fmcsRequest(path) {
   }
 
   if (!response.ok) {
+    console.error("FMCS request URL:", requestUrl);
     const error = new Error(`FMCS API returned HTTP ${response.status}`);
     error.status = response.status;
     // Do not log response headers or request credentials.
