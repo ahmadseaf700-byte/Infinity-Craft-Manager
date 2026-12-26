@@ -6,10 +6,18 @@ const {
   SlashCommandBuilder,
   EmbedBuilder
 } = require("discord.js");
-const { status } = require("minecraft-server-util");
 const http = require("node:http");
 
-const required = ["DISCORD_TOKEN", "CLIENT_ID", "MC_SERVER_HOST", "FREEMCSERVER_API_KEY"];
+const required = [
+  "DISCORD_TOKEN",
+  "CLIENT_ID",
+  "FMCS_TOKEN",
+  "FMCS_USER_ID",
+  "FMCS_SERVER_ID",
+  "RAPIDAPI_KEY",
+  "RAPIDAPI_HOST"
+];
+
 for (const key of required) {
   if (!process.env[key]) {
     console.error(`Missing required environment variable: ${key}`);
@@ -20,20 +28,25 @@ for (const key of required) {
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
 const GUILD_ID = process.env.GUILD_ID;
-const HOST = process.env.MC_SERVER_HOST;
-const PORT = Number(process.env.MC_SERVER_PORT || 25565);
-const PANEL_URL = "https://panel.freemcserver.net";
-const PANEL_SERVER_NUMBER = "2245643";
-const PANEL_API_KEY = process.env.FREEMCSERVER_API_KEY;
-const CONFIGURED_IDENTIFIER = process.env.FREEMCSERVER_SERVER_IDENTIFIER;
+const FMCS_TOKEN = process.env.FMCS_TOKEN;
+const FMCS_USER_ID = process.env.FMCS_USER_ID;
+const FMCS_SERVER_ID = encodeURIComponent(process.env.FMCS_SERVER_ID);
+const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
+const RAPIDAPI_HOST = process.env.RAPIDAPI_HOST.replace(/^https?:\\/\\//i, "").replace(/\\/$/, "");
+const PUBLIC_SERVER_PAGE = `https://freemcserver.net/server/${FMCS_SERVER_ID}`;
 
 const commands = [
-  new SlashCommandBuilder().setName("status").setDescription("Show Minecraft server status"),
-  new SlashCommandBuilder().setName("players").setDescription("Show online players"),
-  new SlashCommandBuilder().setName("start").setDescription("Start the Minecraft server"),
-  new SlashCommandBuilder().setName("stop").setDescription("Stop the Minecraft server (admin only)"),
-  new SlashCommandBuilder().setName("restart").setDescription("Restart the Minecraft server (admin only)"),
-  new SlashCommandBuilder().setName("console").setDescription("Server console is not configured yet (admin only)")
+  new SlashCommandBuilder().setName("status").setDescription("عرض حالة سيرفر Infinity Craft"),
+  new SlashCommandBuilder().setName("start").setDescription("فتح صفحة تشغيل سيرفر Infinity Craft"),
+  new SlashCommandBuilder().setName("info").setDescription("عرض معلومات السيرفر"),
+  new SlashCommandBuilder().setName("ip").setDescription("عرض عناوين Java وBedrock"),
+  new SlashCommandBuilder().setName("players").setDescription("عرض عدد اللاعبين المتصلين"),
+  new SlashCommandBuilder().setName("metrics").setDescription("عرض إحصائيات السيرفر"),
+  new SlashCommandBuilder().setName("ping").setDescription("فحص اتصال السيرفر"),
+  new SlashCommandBuilder().setName("resources").setDescription("عرض موارد السيرفر"),
+  new SlashCommandBuilder().setName("stop").setDescription("إيقاف السيرفر (غير مدعوم عبر API حالياً)"),
+  new SlashCommandBuilder().setName("restart").setDescription("إعادة تشغيل السيرفر (غير مدعوم عبر API حالياً)"),
+  new SlashCommandBuilder().setName("console").setDescription("الكونسول غير مفعّل حالياً")
 ].map(command => command.toJSON());
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
@@ -42,7 +55,7 @@ const healthServer = http.createServer((req, res) => {
   res.writeHead(200, { "content-type": "text/plain" });
   res.end(req.url === "/health" ? "ok" : "Infinity Craft Manager is running.");
 });
-healthServer.listen(Number(process.env.PORT || 3000), "0.0.0.0", () => {
+healthServer.listen(Number(process.env.SERVER_PORT || process.env.PORT || 3000), "0.0.0.0", () => {
   console.log("Health server is listening.");
 });
 
@@ -54,7 +67,7 @@ function isAdmin(interaction) {
   const hasAllowedRole = memberRoles?.some(role => {
     const normalizedName = role.name
       .normalize("NFKC")
-      .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "")
+      .replace(/[\\p{Extended_Pictographic}\\uFE0F\\u200D]/gu, "")
       .trim()
       .toLowerCase();
     return allowedRoleNames.has(normalizedName);
@@ -62,67 +75,64 @@ function isAdmin(interaction) {
   return isServerOwner || hasAdministratorPermission || hasAllowedRole;
 }
 
-async function panelRequest(path, options = {}) {
-  const response = await fetch(`${PANEL_URL}${path}`, {
-    ...options,
+async function fmcsRequest(path) {
+  const response = await fetch(`https://${RAPIDAPI_HOST}${path}`, {
+    method: "GET",
     headers: {
-      Accept: "Application/vnd.pterodactyl.v1+json",
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${PANEL_API_KEY}`,
-      ...(options.headers || {})
+      Accept: "application/json",
+      "X-RapidAPI-Key": RAPIDAPI_KEY,
+      "X-RapidAPI-Host": RAPIDAPI_HOST,
+      "X-FMCS-Token": FMCS_TOKEN,
+      "User-Agent": `FMCS-USER-${FMCS_USER_ID}`
     },
-    signal: AbortSignal.timeout(10000)
+    signal: AbortSignal.timeout(12000)
   });
+
+  const raw = await response.text();
+  let payload;
+  try {
+    payload = raw ? JSON.parse(raw) : {};
+  } catch {
+    payload = { message: raw.slice(0, 300) };
+  }
 
   if (!response.ok) {
-    const details = await response.text().catch(() => "");
-    const error = new Error(`FreeMCServer API returned HTTP ${response.status}`);
+    const error = new Error(`FMCS API returned HTTP ${response.status}`);
     error.status = response.status;
-    error.details = details.slice(0, 400);
+    // Do not log response headers or request credentials.
+    error.apiMessage = String(payload?.message || payload?.error || "").slice(0, 250);
     throw error;
   }
-  if (response.status === 204) return null;
-  return response.json();
+  return payload;
 }
 
-let cachedServerIdentifier = CONFIGURED_IDENTIFIER || null;
-
-async function getPanelServerIdentifier() {
-  if (cachedServerIdentifier) return cachedServerIdentifier;
-
-  const result = await panelRequest("/api/client?include=allocations");
-  const servers = result?.data || [];
-  const matchingServer = servers.find(item => {
-    const attributes = item.attributes || {};
-    const name = String(attributes.name || "");
-    const allocations = attributes.relationships?.allocations?.data || [];
-    const portMatches = allocations.some(allocation =>
-      Number(allocation.attributes?.port) === PORT
-    );
-    return name.includes(PANEL_SERVER_NUMBER) || portMatches;
-  });
-
-  const selectedServer = matchingServer || (servers.length === 1 ? servers[0] : null);
-  const identifier = selectedServer?.attributes?.identifier;
-  if (!identifier) {
-    throw new Error("Could not identify the server. Set FREEMCSERVER_SERVER_IDENTIFIER in Environment.");
+async function getServer() {
+  const payload = await fmcsRequest(`/v4/server/${FMCS_SERVER_ID}`);
+  const server = payload?.server || payload?.data?.server || payload?.data || payload;
+  if (!server || typeof server.running !== "boolean") {
+    throw new Error("Unexpected Server Details response: missing server.running");
   }
-
-  cachedServerIdentifier = identifier;
-  console.log("FreeMCServer server identifier resolved.");
-  return identifier;
+  return server;
 }
 
-async function sendPowerAction(signal) {
-  const identifier = await getPanelServerIdentifier();
-  await panelRequest(`/api/client/servers/${encodeURIComponent(identifier)}/power`, {
-    method: "POST",
-    body: JSON.stringify({ signal })
-  });
+function getSubdomain(server) {
+  const first = Array.isArray(server.subdomains) ? server.subdomains[0] : null;
+  return first?.fqdn || first?.domain || null;
 }
 
-async function getServerStatus() {
-  return status(HOST, PORT, { timeout: 6000 });
+function formatApiError(error) {
+  console.error("FMCS API request failed:", error.status || "network", error.message, error.apiMessage || "");
+  if (error.status === 401 || error.status === 403) {
+    return "رفضت واجهة API الطلب. تحقق من صلاحية FMCS_TOKEN ومفتاح RapidAPI.";
+  }
+  if (error.status === 404) return "لم يتم العثور على السيرفر بهذا المعرّف (FMCS_SERVER_ID).";
+  if (error.status === 429) return "تم تجاوز حد الطلبات في RapidAPI. حاول لاحقاً.";
+  return "تعذر جلب بيانات السيرفر من API. راجع Console لمعرفة رمز الخطأ دون مشاركة المفاتيح.";
+}
+
+function safeJson(value) {
+  const text = JSON.stringify(value, null, 2) || "لا توجد بيانات";
+  return text.length > 3500 ? text.slice(0, 3500) + "\\n... (تم اختصار النتيجة)" : text;
 }
 
 client.once("ready", async () => {
@@ -135,7 +145,7 @@ client.once("ready", async () => {
     await rest.put(route, { body: commands });
     console.log(GUILD_ID ? "Guild slash commands registered." : "Global slash commands registered.");
   } catch (error) {
-    console.error("Could not register slash commands:", error);
+    console.error("Could not register slash commands:", error.message);
   }
 });
 
@@ -143,43 +153,30 @@ client.on("interactionCreate", async interaction => {
   if (!interaction.isChatInputCommand()) return;
   const name = interaction.commandName;
 
-  if (!["start", "status"].includes(name) && !isAdmin(interaction)) {
+  if (!["status", "start"].includes(name) && !isAdmin(interaction)) {
     return interaction.reply({
       content: "ليس لديك صلاحية استخدام هذا الأمر. هذه الأوامر متاحة لرتبتي Owner وAdmin فقط.",
       ephemeral: true
     });
   }
 
-  // Acknowledge immediately so Discord does not show “The application did not respond”.
   try {
     await interaction.deferReply({ ephemeral: ["start", "stop", "restart", "console"].includes(name) });
   } catch (error) {
-    console.error("Could not acknowledge Discord interaction:", error);
+    console.error("Could not acknowledge Discord interaction:", error.message);
     return;
   }
 
-  if (["start", "stop", "restart"].includes(name)) {
-    try {
-      await interaction.editReply("⏳ جارٍ إرسال طلب التحكم إلى استضافة FreeMCServer...");
-      await sendPowerAction(name);
-      const messages = {
-        start: "🟢 أرسلت طلب تشغيل سيرفر Infinity Craft إلى الاستضافة. انتظر قليلاً ثم استخدم /status للتحقق من دخوله Online.",
-        stop: "🛑 أرسلت طلب إيقاف السيرفر إلى الاستضافة.",
-        restart: "🔄 أرسلت طلب إعادة تشغيل السيرفر إلى الاستضافة."
-      };
-      return interaction.editReply(messages[name]);
-    } catch (error) {
-      console.error(`Power action '${name}' failed:`, error.status || "", error.details || error.message);
-      let message = "تعذر تنفيذ الطلب عبر API. راجع سجل Console لمعرفة تفاصيل الخطأ.";
-      if (error.status === 401 || error.status === 403) {
-        message = "مفتاح API غير صالح أو لا يملك صلاحيات التحكم بالطاقة. تحقق من صلاحيات Client API Key.";
-      } else if (error.status === 404) {
-        message = "لم يتم العثور على السيرفر أو مسار API غير صحيح. تحقق من Server Identifier.";
-      } else if (/Could not identify/.test(error.message)) {
-        message = "لم أستطع تحديد السيرفر تلقائياً. نحتاج Server Identifier من لوحة الاستضافة.";
-      }
-      return interaction.editReply(`❌ ${message}`);
-    }
+  if (name === "start") {
+    return interaction.editReply(
+      `لتشغيل سيرفر Infinity Craft، افتح الصفحة العامة واضغط زر **Start Server**:\\n${PUBLIC_SERVER_PAGE}`
+    );
+  }
+
+  if (name === "stop" || name === "restart") {
+    return interaction.editReply(
+      "هذه العملية غير متاحة عبر نقاط API التي تم التحقق منها؛ لا أستطيع تنفيذ الإيقاف أو إعادة التشغيل تلقائياً."
+    );
   }
 
   if (name === "console") {
@@ -187,33 +184,64 @@ client.on("interactionCreate", async interaction => {
   }
 
   try {
-    const result = await getServerStatus();
-    if (name === "status") {
+    if (name === "status" || name === "info" || name === "ip" || name === "players") {
+      const server = await getServer();
+      const online = server.online_players?.online ?? 0;
+      const max = server.online_players?.max ?? 0;
+      const fqdn = getSubdomain(server);
+      const javaAddress = fqdn || server.node?.ip || "غير متاح";
+      const javaPort = server.port ?? "غير متاح";
+      const bedrockPort = server.bedrock_port ?? "غير متاح";
+
+      if (name === "status") {
+        const embed = new EmbedBuilder()
+          .setTitle(server.name || "Infinity Craft")
+          .setColor(server.running ? 0x35b86b : 0xe05252)
+          .addFields(
+            { name: "الحالة", value: server.running ? "🟢 Online" : "🔴 Offline", inline: true },
+            { name: "السبات", value: server.hibernate ? "مفعّل" : "غير مفعّل", inline: true },
+            { name: "اللاعبون", value: `${online}/${max}`, inline: true },
+            { name: "Java", value: `${javaAddress}:${javaPort}` },
+            { name: "Bedrock Port", value: String(bedrockPort), inline: true }
+          )
+          .setTimestamp();
+        return interaction.editReply({ embeds: [embed] });
+      }
+
+      if (name === "players") {
+        return interaction.editReply(`👥 اللاعبون المتصلون: **${online}/${max}**`);
+      }
+
+      if (name === "ip") {
+        return interaction.editReply(
+          `**Java:** \`${javaAddress}:${javaPort}\`\\n**Bedrock:** \`${javaAddress}:${bedrockPort}\``
+        );
+      }
+
       const embed = new EmbedBuilder()
-        .setTitle("Infinity Craft")
-        .setColor(0x35b86b)
+        .setTitle("معلومات Infinity Craft")
+        .setColor(0x3498db)
         .addFields(
-          { name: "الحالة", value: "🟢 Online", inline: true },
-          { name: "اللاعبون", value: `${result.players.online}/${result.players.max}`, inline: true },
-          { name: "العنوان", value: `${HOST}:${PORT}` }
-        )
-        .setTimestamp();
+          { name: "الاسم", value: String(server.name || "غير متاح"), inline: true },
+          { name: "الحالة", value: server.running ? "Online" : "Offline", inline: true },
+          { name: "العنوان", value: `${javaAddress}:${javaPort}` },
+          { name: "اللاعبون", value: `${online}/${max}`, inline: true }
+        );
       return interaction.editReply({ embeds: [embed] });
     }
 
-    if (name === "players") {
-      const sample = result.players.sample || [];
-      const names = sample.map(player => player.name).filter(Boolean);
-      const playerText = result.players.online === 0
-        ? "لا يوجد لاعبون متصلون حالياً."
-        : names.length ? names.join("\n") : "عدد اللاعبين متاح، لكن الاستضافة لا تعرض أسماءهم.";
-      return interaction.editReply(`**اللاعبون المتصلون: ${result.players.online}/${result.players.max}**\n${playerText}`);
+    const endpointByCommand = {
+      metrics: "metrics",
+      ping: "ping",
+      resources: "resources"
+    };
+    const endpoint = endpointByCommand[name];
+    if (endpoint) {
+      const payload = await fmcsRequest(`/v4/server/${FMCS_SERVER_ID}/${endpoint}`);
+      return interaction.editReply(`**نتيجة ${name}:**\\n\\`\\`\\`json\\n${safeJson(payload)}\\n\\`\\`\\``);
     }
   } catch (error) {
-    console.error(`Minecraft query '${name}' failed:`, error.message);
-    return interaction.editReply(
-      "🔴 سيرفر Minecraft لا يستجيب حالياً. إذا كان مطفأً فهذا طبيعي؛ شغّله باستخدام /start ثم انتظر حتى يصبح Online."
-    );
+    return interaction.editReply(`❌ ${formatApiError(error)}`);
   }
 });
 
