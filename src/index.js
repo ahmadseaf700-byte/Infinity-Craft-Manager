@@ -32,7 +32,7 @@ const FMCS_TOKEN = process.env.FMCS_TOKEN;
 const FMCS_USER_ID = process.env.FMCS_USER_ID;
 const FMCS_SERVER_ID = encodeURIComponent(process.env.FMCS_SERVER_ID);
 const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
-const RAPIDAPI_HOST = process.env.RAPIDAPI_HOST.replace(/^https?:\\/\\//i, "").replace(/\\/$/, "");
+const RAPIDAPI_HOST = new URL(process.env.RAPIDAPI_HOST.includes("://") ? process.env.RAPIDAPI_HOST : `https://${process.env.RAPIDAPI_HOST}`).host;
 const PUBLIC_SERVER_PAGE = `https://freemcserver.net/server/${FMCS_SERVER_ID}`;
 
 const commands = [
@@ -132,7 +132,7 @@ function formatApiError(error) {
 
 function safeJson(value) {
   const text = JSON.stringify(value, null, 2) || "لا توجد بيانات";
-  return text.length > 3500 ? text.slice(0, 3500) + "\\n... (تم اختصار النتيجة)" : text;
+  return text.length > 3500 ? text.slice(0, 3500) + "\n... (تم اختصار النتيجة)" : text;
 }
 
 client.once("ready", async () => {
@@ -169,7 +169,7 @@ client.on("interactionCreate", async interaction => {
 
   if (name === "start") {
     return interaction.editReply(
-      `لتشغيل سيرفر Infinity Craft، افتح الصفحة العامة واضغط زر **Start Server**:\\n${PUBLIC_SERVER_PAGE}`
+      `لتشغيل سيرفر Infinity Craft، افتح الصفحة العامة واضغط زر **Start Server**:\n${PUBLIC_SERVER_PAGE}`
     );
   }
 
@@ -238,7 +238,7 @@ client.on("interactionCreate", async interaction => {
     const endpoint = endpointByCommand[name];
     if (endpoint) {
       const payload = await fmcsRequest(`/v4/server/${FMCS_SERVER_ID}/${endpoint}`);
-      return interaction.editReply(`**نتيجة ${name}:**\\n\\`\\`\\`json\\n${safeJson(payload)}\\n\\`\\`\\``);
+      return interaction.editReply(`**نتيجة ${name}:**\n${safeJson(payload)}`);
     }
   } catch (error) {
     return interaction.editReply(`❌ ${formatApiError(error)}`);
