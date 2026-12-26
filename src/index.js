@@ -77,7 +77,8 @@ client.on("interactionCreate", async interaction => {
   if (!interaction.isChatInputCommand()) return;
   const name = interaction.commandName;
 
-  if (["stop", "restart", "console"].includes(name) && !isAdmin(interaction)) {
+  // Only /start and /status are public. All other commands require admin access.
+  if (!["start", "status"].includes(name) && !isAdmin(interaction)) {
     return interaction.reply({ content: "ليس لديك صلاحية استخدام هذا الأمر.", ephemeral: true });
   }
 
