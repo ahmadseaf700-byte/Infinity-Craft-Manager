@@ -118,8 +118,17 @@ async function getServer() {
 }
 
 function getSubdomain(server) {
-  const first = Array.isArray(server.subdomains) ? server.subdomains[0] : null;
-  return first?.fqdn || first?.domain || null;
+  const subdomains = Array.isArray(server.subdomains) ? server.subdomains : [];
+  const domains = subdomains
+    .map(item => item?.fqdn || item?.domain)
+    .filter(domain => typeof domain === "string" && domain.trim())
+    .map(domain => domain.trim());
+
+  // Prefer a custom domain over the default FreeMCServer domain.
+  return domains.find(domain => !domain.toLowerCase().endsWith(".fmcs.cloud"))
+    || domains[1]
+    || domains[0]
+    || null;
 }
 
 function formatApiError(error) {
