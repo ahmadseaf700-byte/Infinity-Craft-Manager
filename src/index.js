@@ -35,6 +35,8 @@ const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY.trim();
 const rawRapidApiHost = process.env.RAPIDAPI_HOST.trim();
 const RAPIDAPI_HOST = new URL(rawRapidApiHost.includes("://") ? rawRapidApiHost : `https://${rawRapidApiHost}`).host;
 const PUBLIC_SERVER_PAGE = `https://freemcserver.net/server/${FMCS_SERVER_ID}`;
+const STATUS_CHANNEL_ID = "1586354378980458630";
+const STATUS_POLL_INTERVAL_MS = 30_000;
 
 const commands = [
   new SlashCommandBuilder().setName("status").setDescription("عرض حالة سيرفر Infinity Craft"),
@@ -101,7 +103,6 @@ async function fmcsRequest(path) {
     console.error("FMCS request URL:", requestUrl);
     const error = new Error(`FMCS API returned HTTP ${response.status}`);
     error.status = response.status;
-    // Do not log response headers or request credentials.
     error.apiMessage = String(payload?.message || payload?.error || "").slice(0, 250);
     throw error;
   }
@@ -117,6 +118,43 @@ async function getServer() {
   return server;
 }
 
+// Detect offline -> online transitions and announce them in the configured Discord channel.
+let lastKnownRunning = null;
+let statusCheckInProgress = false;
+
+async function monitorServerStatus() {
+  if (statusCheckInProgress) return;
+  statusCheckInProgress = true;
+
+  try {
+    const server = await getServer();
+    const runningNow = server.running;
+
+    // Establish a baseline on startup; don't announce just because the bot restarted.
+    if (lastKnownRunning === null) {
+      lastKnownRunning = runningNow;
+      console.log(`Server monitor initialized. Current state: ${runningNow ? "running" : "offline"}`);
+      return;
+    }
+
+    if (!lastKnownRunning && runningNow) {
+      const channel = await client.channels.fetch(STATUS_CHANNEL_ID);
+      if (!channel || !channel.isTextBased() || typeof channel.send !== "function") {
+        throw new Error("The configured status channel is unavailable or cannot receive messages.");
+      }
+
+      await channel.send("🟢 **سيرفر Infinity Craft اشتغل الآن!**\nالسيرفر أصبح Online ويمكنكم الدخول.");
+      console.log("Server startup announcement sent to Discord.");
+    }
+
+    lastKnownRunning = runningNow;
+  } catch (error) {
+    console.error("Server status monitor error:", error.message);
+  } finally {
+    statusCheckInProgress = false;
+  }
+}
+
 function getSubdomain(server) {
   const subdomains = Array.isArray(server.subdomains) ? server.subdomains : [];
   const domains = subdomains
@@ -124,7 +162,6 @@ function getSubdomain(server) {
     .filter(domain => typeof domain === "string" && domain.trim())
     .map(domain => domain.trim());
 
-  // Prefer a custom domain over the default FreeMCServer domain.
   return domains.find(domain => !domain.toLowerCase().endsWith(".fmcs.cloud"))
     || domains[1]
     || domains[0]
@@ -158,6 +195,9 @@ client.once("ready", async () => {
   } catch (error) {
     console.error("Could not register slash commands:", error.message);
   }
+
+  await monitorServerStatus();
+  setInterval(monitorServerStatus, STATUS_POLL_INTERVAL_MS);
 });
 
 client.on("interactionCreate", async interaction => {
