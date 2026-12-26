@@ -35,12 +35,14 @@ const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY.trim();
 const rawRapidApiHost = process.env.RAPIDAPI_HOST.trim();
 const RAPIDAPI_HOST = new URL(rawRapidApiHost.includes("://") ? rawRapidApiHost : `https://${rawRapidApiHost}`).host;
 const PUBLIC_SERVER_PAGE = `https://freemcserver.net/server/${FMCS_SERVER_ID}`;
+const PANEL_API_KEY = process.env.PANEL_API_KEY?.trim() || "";
+const PANEL_SERVER_IDENTIFIER = process.env.PANEL_SERVER_IDENTIFIER?.trim() || "";
 const STATUS_CHANNEL_ID = "1586354378980458630";
 const STATUS_POLL_INTERVAL_MS = 30_000;
 
 const commands = [
   new SlashCommandBuilder().setName("status").setDescription("عرض حالة سيرفر Infinity Craft"),
-  new SlashCommandBuilder().setName("start").setDescription("فتح صفحة تشغيل سيرفر Infinity Craft"),
+  new SlashCommandBuilder().setName("start").setDescription("تشغيل سيرفر Infinity Craft من Discord"),
   new SlashCommandBuilder().setName("info").setDescription("عرض معلومات السيرفر"),
   new SlashCommandBuilder().setName("ip").setDescription("عرض عناوين Java وBedrock"),
   new SlashCommandBuilder().setName("players").setDescription("عرض عدد اللاعبين المتصلين"),
@@ -155,6 +157,57 @@ async function monitorServerStatus() {
   }
 }
 
+async function startPanelServer() {
+  if (!PANEL_API_KEY || !PANEL_SERVER_IDENTIFIER) {
+    const error = new Error("PANEL_CONFIG_MISSING");
+    error.code = "PANEL_CONFIG_MISSING";
+    throw error;
+  }
+
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(PANEL_SERVER_IDENTIFIER)) {
+    const error = new Error("PANEL_SERVER_IDENTIFIER_INVALID");
+    error.code = "PANEL_SERVER_IDENTIFIER_INVALID";
+    throw error;
+  }
+
+  const response = await fetch(
+    `https://panel.freemcserver.net/api/client/servers/${encodeURIComponent(PANEL_SERVER_IDENTIFIER)}/power`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${PANEL_API_KEY}`,
+        Accept: "application/vnd.pterodactyl.v1+json",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ signal: "start" }),
+      redirect: "error",
+      signal: AbortSignal.timeout(15000)
+    }
+  );
+
+  if (response.status === 204) return { started: true };
+
+  let payload = {};
+  try {
+    payload = await response.json();
+  } catch {
+    // بعض أخطاء اللوحة قد لا تحتوي على JSON.
+  }
+
+  const apiMessage = String(
+    payload?.errors?.[0]?.detail || payload?.message || ""
+  ).slice(0, 250);
+
+  if (response.status === 400 && /already running|already started/i.test(apiMessage)) {
+    return { alreadyRunning: true };
+  }
+
+  const error = new Error(`Panel API returned HTTP ${response.status}`);
+  error.status = response.status;
+  error.apiMessage = apiMessage;
+  throw error;
+}
+
 function getSubdomain(server) {
   const subdomains = Array.isArray(server.subdomains) ? server.subdomains : [];
   const domains = subdomains
@@ -219,9 +272,37 @@ client.on("interactionCreate", async interaction => {
   }
 
   if (name === "start") {
-    return interaction.editReply(
-      `لتشغيل سيرفر Infinity Craft، افتح الصفحة العامة واضغط زر **Start Server**:\n${PUBLIC_SERVER_PAGE}`
-    );
+    try {
+      const result = await startPanelServer();
+      if (result.alreadyRunning) {
+        return interaction.editReply("🟢 سيرفر Infinity Craft يعمل بالفعل.");
+      }
+      return interaction.editReply("🟡 تم إرسال طلب تشغيل السيرفر بنجاح. انتظر حتى يصبح Online؛ سيصلك إشعار في قناة الحالة.");
+    } catch (error) {
+      console.error("Server start request failed:", error.status || error.code || "network", error.message);
+      if (error.code === "PANEL_CONFIG_MISSING") {
+        return interaction.editReply("⚙️ لتفعيل التشغيل التلقائي، أضف PANEL_API_KEY و PANEL_SERVER_IDENTIFIER إلى متغيرات البيئة في الاستضافة.");
+      }
+      if (error.code === "PANEL_SERVER_IDENTIFIER_INVALID") {
+        return interaction.editReply("❌ PANEL_SERVER_IDENTIFIER غير صالح. أدخل Server Identifier من لوحة FreeMCServer، وليس رقم السيرفر.");
+      }
+      if (error.status === 401) {
+        return interaction.editReply("❌ مفتاح لوحة التحكم مرفوض (401). تحقق من PANEL_API_KEY وأنه Client API Key.");
+      }
+      if (error.status === 403) {
+        return interaction.editReply("⛔ مفتاح API لا يملك صلاحية تشغيل هذا السيرفر (403).");
+      }
+      if (error.status === 404) {
+        return interaction.editReply("❌ لم يتم العثور على السيرفر. تحقق من PANEL_SERVER_IDENTIFIER.");
+      }
+      if (error.status === 422) {
+        return interaction.editReply("❌ رفضت لوحة التحكم طلب التشغيل؛ تحقق من حالة السيرفر وصلاحيات المفتاح.");
+      }
+      if (error.status === 429) {
+        return interaction.editReply("⏳ لوحة التحكم تطلب الانتظار بسبب كثرة الطلبات. حاول لاحقاً.");
+      }
+      return interaction.editReply("❌ تعذر إرسال طلب التشغيل إلى لوحة FreeMCServer. راجع سجلات البوت ورمز HTTP دون مشاركة مفاتيح API.");
+    }
   }
 
   if (name === "stop" || name === "restart") {
