@@ -22,8 +22,6 @@ const CLIENT_ID = process.env.CLIENT_ID;
 const GUILD_ID = process.env.GUILD_ID;
 const HOST = process.env.MC_SERVER_HOST;
 const PORT = Number(process.env.MC_SERVER_PORT || 25565);
-const ADMIN_USER_IDS = (process.env.ADMIN_USER_IDS || "")
-  .split(",").map(x => x.trim()).filter(Boolean);
 
 const commands = [
   new SlashCommandBuilder().setName("status").setDescription("Show Minecraft server status"),
@@ -36,7 +34,7 @@ const commands = [
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
-// Lightweight health endpoint for Render Web Services.
+// Lightweight health endpoint for the hosting provider.
 const healthServer = http.createServer((req, res) => {
   if (req.url === "/health") {
     res.writeHead(200, { "content-type": "text/plain" });
@@ -52,7 +50,21 @@ healthServer.listen(Number(process.env.PORT || 3000), "0.0.0.0", () => {
 function isAdmin(interaction) {
   const isServerOwner = interaction.guild?.ownerId === interaction.user.id;
   const hasAdministratorPermission = interaction.memberPermissions?.has("Administrator") ?? false;
-  return isServerOwner || hasAdministratorPermission || ADMIN_USER_IDS.includes(interaction.user.id);
+
+  // Only the Owner and Admin roles grant access to restricted commands.
+  // Supports the exact role names (with emojis) and names without emojis.
+  const allowedRoleNames = new Set(["owner", "admin"]);
+  const memberRoles = interaction.member?.roles?.cache;
+  const hasAllowedRole = memberRoles?.some(role => {
+    const normalizedName = role.name
+      .normalize("NFKC")
+      .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "")
+      .trim()
+      .toLowerCase();
+    return allowedRoleNames.has(normalizedName);
+  }) ?? false;
+
+  return isServerOwner || hasAdministratorPermission || hasAllowedRole;
 }
 
 async function getServerStatus() {
