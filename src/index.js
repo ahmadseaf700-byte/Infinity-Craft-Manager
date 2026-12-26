@@ -67,7 +67,7 @@ function isAdmin(interaction) {
   const hasAllowedRole = memberRoles?.some(role => {
     const normalizedName = role.name
       .normalize("NFKC")
-      .replace(/[\\p{Extended_Pictographic}\\uFE0F\\u200D]/gu, "")
+      .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "")
       .trim()
       .toLowerCase();
     return allowedRoleNames.has(normalizedName);
@@ -214,7 +214,7 @@ client.on("interactionCreate", async interaction => {
 
       if (name === "ip") {
         return interaction.editReply(
-          `**Java:** \`${javaAddress}:${javaPort}\`\\n**Bedrock:** \`${javaAddress}:${bedrockPort}\``
+          `**Java:** \`${javaAddress}:${javaPort}\`\n**Bedrock:** \`${javaAddress}:${bedrockPort}\``
         );
       }
 
